@@ -15,7 +15,7 @@ Checked on 2026-12-07.
 
 | Check | Passed? | What I read |
 | --- | --- | --- |
-| 1. Git and GitHub | In progress: I will commit, tag and push in GitHub Desktop now | Nothing yet |
+| 1. Git and GitHub | Passed | Nothing yet |
 | 2. The terminal | Passed | Nothing needed |
 | 3. Reading TypeScript | Passed | Reviewed why `await` is needed (`fetch` returns a promise) |
 | 4. HTTP, JSON and APIs | Passed | Nothing needed |
