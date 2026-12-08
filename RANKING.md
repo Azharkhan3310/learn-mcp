@@ -2,7 +2,7 @@
 
 <img src="assets/ranking-hero-2026-12-08-dark.png" alt="AI Examination Board. Official All Pakistan AI Talent Ranking: All Pakistan FDE and AI-Native Startup Founders Ranking. Pakistan’s proven AI builders for a global economy. Get deployed as an FDE, launch your AI-native startup, get hired. MCP Apps, Self Improving AI Workers, AI-Native Founders Academy, Universal AI Apps and AI-Native Unicorns, Certification Exams." width="100%">
 
-**Ranking snapshot: December 8, 2026, 5:50 PM (PKT).** Results from **The AI Examination Board**.
+**Ranking snapshot: December 8, 2026, 6:30 PM (PKT).** Results from **The AI Examination Board**.
 
 ## Current Ranking
 
@@ -24,12 +24,13 @@ The AI Examination Board reviewed each submitted fork step by step. The table sh
 | 12 | [Mahad Khan](https://github.com/Mahad-Khan907) | **770** | December 8, 2026 |
 | 13 | [Muhammad Abdullah](https://github.com/abdullahN111) | **700** | December 8, 2026 |
 | 14 | [Syed Muhammad Abdullah Maududi](https://github.com/SaiyedAbdullah-127) | **680** | December 3, 2026 |
+| 15 | [Muhammad Imran](https://github.com/engrimran23) | **670** | December 8, 2026 |
 
 \* Quratulain was graded out of 10 (8/10), before the Board moved to grading out of 1000, so her ranking grade is shown as 800.
 
 **Special mention:** **Quratulain Bilal** was the first learner to submit the bootcamp. Read how she did it for $0 of new spending in [The Quratulain Zero-Cost AI Workflow](docs/quratulain-zero-cost-ai-workflow.md).
 
-Congratulations to all fourteen. Every learner on this list built and deployed real remote MCP servers with sign-in and a multi-tenant database, and most took their work all the way to a capstone. You cannot learn to drive by reading about it, and these learners learned by building.
+Congratulations to all fifteen. Every learner on this list built and deployed real remote MCP servers with sign-in and a multi-tenant database, and most took their work all the way to a capstone. You cannot learn to drive by reading about it, and these learners learned by building.
 
 > **Note (December 8, 2026):** an earlier list shared on December 8 did not match the feedback letters and treated missing videos differently for different learners. This ranking corrects both, so several ranks changed.
 
