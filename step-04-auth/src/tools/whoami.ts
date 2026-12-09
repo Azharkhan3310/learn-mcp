@@ -1,6 +1,6 @@
 import type { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
-import { identityFrom, Role } from "../auth/identity";
+import { type Identity, Role } from "../auth/identity";
 
 const WhoamiOutput = z.object({
   userId: z.string().describe("The signed-in user's ID."),
@@ -8,10 +8,10 @@ const WhoamiOutput = z.object({
   role: Role.describe("The user's current role in that company: member or admin."),
 });
 
-// Shows the identity every tool handler receives: the user and company from
-// the verified token, and the role looked up in the database on this call.
+// Shows the identity every tool receives: the user and company from the
+// verified token, and the role looked up in the database on this request.
 // It takes no arguments: who is calling is never something the model says.
-export function registerWhoami(server: McpServer): void {
+export function registerWhoami(server: McpServer, identity: Identity): void {
   server.registerTool(
     "whoami",
     {
@@ -27,17 +27,14 @@ export function registerWhoami(server: McpServer): void {
         openWorldHint: false,
       },
     },
-    async (_args, ctx) => {
-      const identity = identityFrom(ctx);
-      return {
-        content: [
-          {
-            type: "text",
-            text: `Signed in as user ${identity.userId}, company ${identity.orgId}, role ${identity.role}.`,
-          },
-        ],
-        structuredContent: identity,
-      };
-    },
+    async () => ({
+      content: [
+        {
+          type: "text",
+          text: `Signed in as user ${identity.userId}, company ${identity.orgId}, role ${identity.role}.`,
+        },
+      ],
+      structuredContent: { ...identity },
+    }),
   );
 }

@@ -234,9 +234,12 @@ describe("list-changed notification", () => {
 
   // A handler built around a spy, so the test sees exactly when the tools
   // report a change. The real Worker passes handler.notify.resourcesChanged.
+  // This handler skips the Worker's token check, so it supplies a fixed
+  // identity itself, as the Worker would after verifying a token.
   function spiedHandler() {
     const onNotesChanged = vi.fn();
-    const handler = createMcpHandler(() => createServer({ onNotesChanged }), { route: "/mcp" });
+    const identity = { userId: "spy-user", orgId: "spy-org", role: "member" as const };
+    const handler = createMcpHandler(() => createServer({ identity, onNotesChanged }), { route: "/mcp" });
     const fetcher: Fetcher = (request) => handler.fetch(request);
     return { onNotesChanged, fetcher };
   }

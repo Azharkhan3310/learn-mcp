@@ -1,4 +1,5 @@
 import type { McpServer } from "@modelcontextprotocol/server";
+import type { Identity } from "../auth/identity";
 import { z } from "zod";
 import { deleteNote, getNote, type Note, NoteId } from "../notes/store";
 import { storageError, toolError } from "./errors";
@@ -11,7 +12,7 @@ const DeleteNoteOutput = z.object({
   deleted: z.literal(true),
 });
 
-export function registerDeleteNote(server: McpServer, onNotesChanged?: () => void): void {
+export function registerDeleteNote(server: McpServer, owner: Identity, onNotesChanged?: () => void): void {
   server.registerTool(
     "delete_note",
     {
@@ -34,7 +35,7 @@ export function registerDeleteNote(server: McpServer, onNotesChanged?: () => voi
       // gets a clear error instead of a silent success.
       let note: Note | null;
       try {
-        note = await getNote(id);
+        note = await getNote(owner, id);
       } catch (error) {
         return storageError("delete_note", error, "Nothing was deleted. Try again in a moment.");
       }
@@ -45,7 +46,7 @@ export function registerDeleteNote(server: McpServer, onNotesChanged?: () => voi
       }
 
       try {
-        await deleteNote(id);
+        await deleteNote(owner, id);
       } catch (error) {
         // Deleting is idempotent, so a retry is safe even if this one landed.
         return storageError("delete_note", error, `The note "${note.title}" may not have been deleted. It is safe to call delete_note again with the same ID.`);

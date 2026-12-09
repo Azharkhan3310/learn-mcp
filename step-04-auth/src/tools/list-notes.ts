@@ -1,4 +1,5 @@
 import type { McpServer } from "@modelcontextprotocol/server";
+import type { Identity } from "../auth/identity";
 import { z } from "zod";
 import { listNotes, NoteSummary } from "../notes/store";
 import { storageError } from "./errors";
@@ -27,7 +28,7 @@ const ListNotesOutput = z.object({
     .describe("Present when there are more notes. Pass it back as cursor to get the next page."),
 });
 
-export function registerListNotes(server: McpServer): void {
+export function registerListNotes(server: McpServer, owner: Identity): void {
   server.registerTool(
     "list_notes",
     {
@@ -46,7 +47,7 @@ export function registerListNotes(server: McpServer): void {
     async ({ limit, cursor }) => {
       let output: z.infer<typeof ListNotesOutput>;
       try {
-        output = await listNotes(limit, cursor);
+        output = await listNotes(owner, limit, cursor);
       } catch (error) {
         // KV rejects a cursor it didn't issue or that has expired, and the
         // model can't tell that apart from an outage, so offer both ways out.

@@ -5,12 +5,14 @@ import {
   ResourceNotFoundError,
   ResourceTemplate,
 } from "@modelcontextprotocol/server";
+import type { Identity } from "../auth/identity";
 import { getNote, listNotes, type Note, NoteId } from "../notes/store";
 import { noteUri } from "../notes/uri";
 
 // Each note is also a resource at note://{id}. A tool is something the model
 // decides to call; a resource is data the app or the user decides to attach.
-// The same KV store sits behind both, so nothing is duplicated.
+// The same KV store sits behind both, so nothing is duplicated. Like the
+// tools, the resources only ever see the caller's own notes (`owner`).
 
 // The SDK calls the list callback once per resources/list and does not
 // paginate it, so the callback caps the list itself. 100 notes keeps the
@@ -28,13 +30,13 @@ function storageFailure(event: string, error: unknown): ProtocolError {
   return new ProtocolError(ProtocolErrorCode.InternalError, "The note storage didn't respond. Try again in a moment.");
 }
 
-export function registerNoteResources(server: McpServer): void {
+export function registerNoteResources(server: McpServer, owner: Identity): void {
   server.registerResource(
     "note",
     new ResourceTemplate("note://{id}", {
       list: async () => {
         try {
-          const { notes } = await listNotes(LIST_LIMIT, undefined);
+          const { notes } = await listNotes(owner, LIST_LIMIT, undefined);
           return {
             resources: notes.map((n) => ({
               uri: noteUri(n.id),
@@ -52,7 +54,7 @@ export function registerNoteResources(server: McpServer): void {
       complete: {
         id: async (value) => {
           try {
-            const { notes } = await listNotes(LIST_LIMIT, undefined);
+            const { notes } = await listNotes(owner, LIST_LIMIT, undefined);
             return notes.map((n) => n.id).filter((id) => id.startsWith(value));
           } catch (error) {
             // Suggestions are only a convenience: with storage down, offer
@@ -68,8 +70,9 @@ export function registerNoteResources(server: McpServer): void {
       description:
         "One saved note: its title, category, creation time and full text, as markdown. Attach it to give the conversation that note's context. A note created in the last minute may not be listed yet.",
       mimeType: "text/markdown",
-      // Notes become per-user in step 4, so no shared cache may ever hold
-      // them, and a deleted note must not be served from a cache.
+      // Notes are per-user, so no shared cache may ever hold them (one
+      // user's note served to another), and a deleted note must not be
+      // served from a cache.
       cacheHint: { ttlMs: 0, cacheScope: "private" },
     },
     async (uri, variables) => {
@@ -80,7 +83,7 @@ export function registerNoteResources(server: McpServer): void {
 
       let note: Note | null;
       try {
-        note = await getNote(parsed.data);
+        note = await getNote(owner, parsed.data);
       } catch (error) {
         throw storageFailure("read_failed", error);
       }

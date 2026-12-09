@@ -1,8 +1,15 @@
 import { env } from "cloudflare:workers";
 import { z } from "zod";
+import type { Identity } from "../auth/identity";
 
 // One place for the note's shape, its KV layout and every KV call, so the
-// tools never touch KV directly. In step 4 the keys gain the user's ID here.
+// tools never touch KV directly.
+//
+// Every key starts with the owner's company and user:
+//   org:<orgId>:user:<userId>:note:<noteId>
+// Each function takes the owner and builds the key itself, so a note can only
+// be read, listed or deleted under the caller's own prefix. The owner always
+// comes from the verified identity, never from a tool argument.
 
 // The `error` messages below are what the model reads when a call breaks the
 // schema (the SDK returns them as an isError result, field by field). Each
@@ -50,12 +57,25 @@ export type NoteSummary = z.infer<typeof NoteSummary>;
 export const Note = NoteSummary.extend({ body: NoteBody });
 export type Note = z.infer<typeof Note>;
 
-const PREFIX = "note:";
+export type NoteOwner = Pick<Identity, "orgId" | "userId">;
 
-function keyFor(id: string): string {
-  return `${PREFIX}${id}`;
+// A key segment must not contain ":", or one owner's prefix could reach into
+// another's (a user ID of "u1:note:x" would). Our IDs never do; if one ever
+// did, refuse rather than build an ambiguous key.
+function segment(value: string): string {
+  if (value === "" || value.includes(":")) throw new Error("Invalid ID for a storage key");
+  return value;
 }
-export async function createNote(input: Pick<Note, "title" | "body" | "category">): Promise<Note> {
+
+export function notesPrefix(owner: NoteOwner): string {
+  return `org:${segment(owner.orgId)}:user:${segment(owner.userId)}:note:`;
+}
+
+function keyFor(owner: NoteOwner, id: string): string {
+  return `${notesPrefix(owner)}${segment(id)}`;
+}
+
+export async function createNote(owner: NoteOwner, input: Pick<Note, "title" | "body" | "category">): Promise<Note> {
   const note: Note = {
     id: crypto.randomUUID(),
     title: input.title,
@@ -71,12 +91,14 @@ export async function createNote(input: Pick<Note, "title" | "body" | "category"
   };
   // The summary goes in the key's metadata (max 1,024 bytes), so list_notes
   // can show titles from one list() call instead of one get() per note.
-  await env.NOTES.put(keyFor(note.id), JSON.stringify(note), { metadata: summary });
+  await env.NOTES.put(keyFor(owner, note.id), JSON.stringify(note), { metadata: summary });
   return note;
 }
 
-export async function getNote(id: string): Promise<Note | null> {
-  const raw = await env.NOTES.get(keyFor(id), "json");
+// Another user's note is simply not found: it lives under a different
+// prefix, so the caller can't even learn that it exists.
+export async function getNote(owner: NoteOwner, id: string): Promise<Note | null> {
+  const raw = await env.NOTES.get(keyFor(owner, id), "json");
   if (raw === null) return null;
   // Parse what comes back: KV holds whatever was written, so check it.
   const parsed = Note.safeParse(raw);
@@ -89,10 +111,13 @@ export async function getNote(id: string): Promise<Note | null> {
 }
 
 export async function listNotes(
+  owner: NoteOwner,
   limit: number,
   cursor: string | undefined,
 ): Promise<{ notes: NoteSummary[]; nextCursor?: string }> {
-  const page = await env.NOTES.list<NoteSummary>({ prefix: PREFIX, limit, cursor });
+  // Only this owner's prefix. A cursor from another user's listing can't
+  // widen it: KV applies the prefix to every page.
+  const page = await env.NOTES.list<NoteSummary>({ prefix: notesPrefix(owner), limit, cursor });
   const notes = page.keys
     .map((key) => NoteSummary.safeParse(key.metadata))
     .filter((result) => result.success)
@@ -100,6 +125,6 @@ export async function listNotes(
   return page.list_complete ? { notes } : { notes, nextCursor: page.cursor };
 }
 
-export async function deleteNote(id: string): Promise<void> {
-  await env.NOTES.delete(keyFor(id));
+export async function deleteNote(owner: NoteOwner, id: string): Promise<void> {
+  await env.NOTES.delete(keyFor(owner, id));
 }

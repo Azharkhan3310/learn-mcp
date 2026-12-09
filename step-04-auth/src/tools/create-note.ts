@@ -1,4 +1,5 @@
 import type { McpServer } from "@modelcontextprotocol/server";
+import type { Identity } from "../auth/identity";
 import { z } from "zod";
 import { createNote, Note, NoteBody, NoteCategory, NoteTitle } from "../notes/store";
 import { noteLink } from "../notes/uri";
@@ -10,7 +11,7 @@ const CreateNoteInput = z.object({
   category: NoteCategory,
 });
 
-export function registerCreateNote(server: McpServer, onNotesChanged?: () => void): void {
+export function registerCreateNote(server: McpServer, owner: Identity, onNotesChanged?: () => void): void {
   server.registerTool(
     "create_note",
     {
@@ -30,7 +31,7 @@ export function registerCreateNote(server: McpServer, onNotesChanged?: () => voi
     async (input) => {
       let note: Note;
       try {
-        note = await createNote(input);
+        note = await createNote(owner, input);
       } catch (error) {
         // The write may or may not have landed, and create_note isn't
         // idempotent, so a blind retry could save the note twice.

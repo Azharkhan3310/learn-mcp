@@ -51,10 +51,18 @@ export async function resolveIdentity(db: D1Database, claims: unknown): Promise<
   return { ok: true, identity: { userId, orgId, role: role.data } };
 }
 
-// What tool, resource and prompt handlers call to learn who is calling. The
-// SDK passes the request's authInfo as ctx.http.authInfo. It throws rather than
-// returning a default: /mcp never reaches a handler without a verified
-// identity, so a missing one is a bug, and failing closed is the safe answer.
-export function identityFrom(ctx: { http?: { authInfo?: { extra?: Record<string, unknown> } } }): Identity {
-  return Identity.parse(ctx.http?.authInfo?.extra?.identity);
+// Reads the identity back out of the request's authInfo, where src/index.ts
+// put it. The MCP handler passes authInfo to the server factory once per
+// request, and createServer hands the identity to every tool and resource.
+// It throws rather than returning a default: /mcp never builds a server
+// without a verified identity, so a missing one is a bug, and failing closed
+// is the safe answer.
+export function identityFromAuthInfo(authInfo: { extra?: Record<string, unknown> } | undefined): Identity {
+  return Identity.parse(authInfo?.extra?.identity);
+}
+
+// The role check for admin-only tools. Uses the role read from the database
+// on this request, so a demoted admin loses access on their next call.
+export function isAdmin(identity: Identity): boolean {
+  return identity.role === "admin";
 }

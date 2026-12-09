@@ -2,7 +2,7 @@ import { env } from "cloudflare:workers";
 import { requireMcpAuth } from "@better-auth/mcp";
 import { createMcpHandler } from "agents/mcp/server";
 import { createAuth, mcpResource } from "./auth/auth";
-import { resolveIdentity } from "./auth/identity";
+import { identityFromAuthInfo, resolveIdentity } from "./auth/identity";
 import { createPages } from "./auth/pages";
 import { createServer } from "./server";
 
@@ -25,8 +25,17 @@ const handlePage = createPages(auth, env);
 // dev server; reaching every isolate would need shared state (Durable
 // Objects, step 11). The arrow reads `handler` only when a note changes,
 // long after it has been assigned.
+//
+// The handler passes each request's authInfo (set below, after the token
+// and membership checks) to the factory, so every server is built for one
+// verified caller. With no identity, identityFromAuthInfo throws and nothing
+// is served.
 const handler = createMcpHandler(
-  () => createServer({ onNotesChanged: () => handler.notify.resourcesChanged() }),
+  ({ authInfo }) =>
+    createServer({
+      identity: identityFromAuthInfo(authInfo),
+      onNotesChanged: () => handler.notify.resourcesChanged(),
+    }),
   { route: "/mcp" },
 );
 
@@ -50,9 +59,9 @@ const protectedMcp = requireMcpAuth(
       );
     }
 
-    // Hand the verified identity to the MCP handler. The SDK passes authInfo
-    // to every tool, resource and prompt handler as ctx.http.authInfo, and
-    // identityFrom(ctx) reads it back.
+    // Hand the verified identity to the MCP handler, which passes authInfo to
+    // the server factory above; createServer gives it to every tool and
+    // resource.
     return handler.fetch(request, {
       authInfo: {
         token: bearerToken(request),

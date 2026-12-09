@@ -1,4 +1,5 @@
 import type { McpServer } from "@modelcontextprotocol/server";
+import type { Identity } from "../auth/identity";
 import { z } from "zod";
 import { getNote, Note, NoteId } from "../notes/store";
 import { noteLink } from "../notes/uri";
@@ -6,7 +7,7 @@ import { storageError, toolError } from "./errors";
 
 const GetNoteInput = z.object({ id: NoteId });
 
-export function registerGetNote(server: McpServer): void {
+export function registerGetNote(server: McpServer, owner: Identity): void {
   server.registerTool(
     "get_note",
     {
@@ -25,7 +26,7 @@ export function registerGetNote(server: McpServer): void {
     async ({ id }) => {
       let note: Note | null;
       try {
-        note = await getNote(id);
+        note = await getNote(owner, id);
       } catch (error) {
         return storageError("get_note", error, "Try again in a moment.");
       }

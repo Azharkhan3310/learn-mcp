@@ -105,13 +105,14 @@ describe("tool definitions", () => {
   // real bug: a write tool marked read-only could run without the user's OK.
   it("marks the read tools read-only and delete_note destructive", async () => {
     const tools = Object.fromEntries((await listTools()).map((t) => [t.name, t]));
-    expect(Object.keys(tools).sort()).toEqual(["create_note", "delete_note", "get_note", "list_notes", "whoami"]);
+    expect(Object.keys(tools).sort()).toEqual(["create_note", "delete_note", "get_note", "list_company_members", "list_notes", "whoami"]);
 
     expect(tools.list_notes!.annotations).toMatchObject({ readOnlyHint: true, destructiveHint: false });
     expect(tools.get_note!.annotations).toMatchObject({ readOnlyHint: true, destructiveHint: false });
     expect(tools.create_note!.annotations).toMatchObject({ readOnlyHint: false, destructiveHint: false });
     expect(tools.delete_note!.annotations).toMatchObject({ readOnlyHint: false, destructiveHint: true });
     expect(tools.whoami!.annotations).toMatchObject({ readOnlyHint: true, destructiveHint: false });
+    expect(tools.list_company_members!.annotations).toMatchObject({ readOnlyHint: true, destructiveHint: false });
   });
 
   it("gives every tool a title and an output schema", async () => {
