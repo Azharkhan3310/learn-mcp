@@ -1,5 +1,6 @@
-import { env, exports } from "cloudflare:workers";
+import { env } from "cloudflare:workers";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { authed } from "./oauth";
 
 const PROTOCOL_VERSION = "2026-07-28";
 
@@ -19,7 +20,7 @@ let nextId = 1;
 // kept in memory instead of KV would not be a fair test of a real client.
 async function callTool(name: string, args: Record<string, unknown>): Promise<RpcResponse> {
   const id = nextId++;
-  const response = await exports.default.fetch(
+  const response = await authed(
     new Request("http://localhost/mcp", {
       method: "POST",
       headers: {
@@ -71,7 +72,7 @@ type ListedTool = {
 };
 
 async function listTools(): Promise<ListedTool[]> {
-  const response = await exports.default.fetch(
+  const response = await authed(
     new Request("http://localhost/mcp", {
       method: "POST",
       headers: {
@@ -104,12 +105,13 @@ describe("tool definitions", () => {
   // real bug: a write tool marked read-only could run without the user's OK.
   it("marks the read tools read-only and delete_note destructive", async () => {
     const tools = Object.fromEntries((await listTools()).map((t) => [t.name, t]));
-    expect(Object.keys(tools).sort()).toEqual(["create_note", "delete_note", "get_note", "list_notes"]);
+    expect(Object.keys(tools).sort()).toEqual(["create_note", "delete_note", "get_note", "list_notes", "whoami"]);
 
     expect(tools.list_notes!.annotations).toMatchObject({ readOnlyHint: true, destructiveHint: false });
     expect(tools.get_note!.annotations).toMatchObject({ readOnlyHint: true, destructiveHint: false });
     expect(tools.create_note!.annotations).toMatchObject({ readOnlyHint: false, destructiveHint: false });
     expect(tools.delete_note!.annotations).toMatchObject({ readOnlyHint: false, destructiveHint: true });
+    expect(tools.whoami!.annotations).toMatchObject({ readOnlyHint: true, destructiveHint: false });
   });
 
   it("gives every tool a title and an output schema", async () => {

@@ -1,6 +1,8 @@
 import { env } from "cloudflare:workers";
+import { requireMcpAuth } from "@better-auth/mcp";
 import { createMcpHandler } from "agents/mcp/server";
-import { createAuth } from "./auth/auth";
+import { createAuth, mcpResource } from "./auth/auth";
+import { resolveIdentity } from "./auth/identity";
 import { createServer } from "./server";
 
 // Built once per isolate, when the Worker starts. Better Auth holds
@@ -24,6 +26,43 @@ const handler = createMcpHandler(
   { route: "/mcp" },
 );
 
+// /mcp only runs with a valid access token. requireMcpAuth checks the token's
+// signature against our own signing keys, its issuer, its audience (it must
+// have been issued for this server's /mcp, not another resource) and its
+// expiry. With no token, or a bad one, it answers 401 with
+//   WWW-Authenticate: Bearer resource_metadata="<origin>/.well-known/oauth-protected-resource/mcp"
+// which is how Claude and ChatGPT discover where to sign the user in.
+const protectedMcp = requireMcpAuth(
+  auth,
+  async (request, claims) => {
+    // The token is valid; now, who is calling, for which company, with which
+    // role? The role is read from D1 on every request.
+    const result = await resolveIdentity(env.AUTH_DB, claims);
+    if (!result.ok) {
+      return forbidden(
+        result.reason === "not_a_member"
+          ? "You are no longer a member of the company this connection is for. Ask an admin to add you back, or reconnect and choose another company."
+          : "This connection has no company. Disconnect and reconnect the server to choose one.",
+      );
+    }
+
+    // Hand the verified identity to the MCP handler. The SDK passes authInfo
+    // to every tool, resource and prompt handler as ctx.http.authInfo, and
+    // identityFrom(ctx) reads it back.
+    return handler.fetch(request, {
+      authInfo: {
+        token: bearerToken(request),
+        clientId: stringClaim(claims.azp) ?? stringClaim(claims.client_id) ?? "unknown",
+        scopes: stringClaim(claims.scope)?.split(" ") ?? [],
+        ...(typeof claims.exp === "number" && { expiresAt: claims.exp }),
+        resource: new URL(mcpResource(env)),
+        extra: { identity: result.identity },
+      },
+    });
+  },
+  { resource: mcpResource(env) },
+);
+
 export default {
   fetch(request, env, ctx) {
     const { pathname } = new URL(request.url);
@@ -36,7 +75,31 @@ export default {
       return auth.handler(request);
     }
 
-    // Still open: README prompt 5 puts /mcp behind a token check.
+    if (pathname === "/mcp") {
+      return protectedMcp(request);
+    }
+
+    // Anything else: let the MCP handler answer (it returns 404).
     return handler(request, env, ctx);
   },
 } satisfies ExportedHandler<Env>;
+
+// A valid token whose user may not use this company: 403, not 401, because
+// signing in again with the same account would not help.
+function forbidden(message: string): Response {
+  return Response.json(
+    { jsonrpc: "2.0", id: null, error: { code: -32003, message } },
+    { status: 403 },
+  );
+}
+
+// requireMcpAuth has already accepted the token, so it is there; we only need
+// its value for authInfo. Accepts both the Bearer and DPoP schemes.
+function bearerToken(request: Request): string {
+  const header = request.headers.get("Authorization") ?? "";
+  return header.replace(/^(Bearer|DPoP)\s+/i, "");
+}
+
+function stringClaim(value: unknown): string | undefined {
+  return typeof value === "string" && value !== "" ? value : undefined;
+}

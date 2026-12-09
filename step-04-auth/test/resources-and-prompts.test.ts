@@ -1,6 +1,7 @@
 import { createMcpHandler } from "agents/mcp/server";
-import { env, exports } from "cloudflare:workers";
+import { env } from "cloudflare:workers";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { authed } from "./oauth";
 import { createServer } from "../src/server";
 
 const PROTOCOL_VERSION = "2026-07-28";
@@ -11,7 +12,9 @@ type RpcResponse<T> = { id: number; result?: T; error?: RpcError };
 let nextId = 1;
 
 type Fetcher = (request: Request) => Promise<Response>;
-const worker: Fetcher = (request) => exports.default.fetch(request);
+// Every request goes through the Worker with a valid access token, as a
+// signed-in user would send it.
+const worker: Fetcher = authed;
 
 // Sends one JSON-RPC request the way a 2026-07-28 client does: no session and
 // no initialize call, each request on its own.

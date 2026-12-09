@@ -5,6 +5,7 @@ import { registerCreateNote } from "./tools/create-note";
 import { registerDeleteNote } from "./tools/delete-note";
 import { registerGetNote } from "./tools/get-note";
 import { registerListNotes } from "./tools/list-notes";
+import { registerWhoami } from "./tools/whoami";
 
 export type ServerOptions = {
   // Called after a note is created or deleted, so the handler can tell
@@ -28,6 +29,7 @@ export function createServer(options: ServerOptions = {}): McpServer {
   registerGetNote(server);
   registerCreateNote(server, options.onNotesChanged);
   registerDeleteNote(server, options.onNotesChanged);
+  registerWhoami(server);
 
   // Resources: the app or the user decides what to attach.
   registerNoteResources(server);
