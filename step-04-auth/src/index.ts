@@ -3,12 +3,16 @@ import { requireMcpAuth } from "@better-auth/mcp";
 import { createMcpHandler } from "agents/mcp/server";
 import { createAuth, mcpResource } from "./auth/auth";
 import { resolveIdentity } from "./auth/identity";
+import { createPages } from "./auth/pages";
 import { createServer } from "./server";
 
 // Built once per isolate, when the Worker starts. Better Auth holds
 // configuration only; users, sessions and tokens live in D1, never in this
 // isolate's memory.
 const auth = createAuth(env);
+
+// /sign-in, /select-company and /consent: the HTML pages of the OAuth flow.
+const handlePage = createPages(auth, env);
 
 // Built once per isolate, when the Worker starts. The handler holds no request
 // data: for every request it calls createServer to build a fresh McpServer,
@@ -64,7 +68,7 @@ const protectedMcp = requireMcpAuth(
 );
 
 export default {
-  fetch(request, env, ctx) {
+  async fetch(request, env, ctx) {
     const { pathname } = new URL(request.url);
 
     // Better Auth's own endpoints (sign-in, sign-up, /oauth2/*, /jwks) and the
@@ -78,6 +82,9 @@ export default {
     if (pathname === "/mcp") {
       return protectedMcp(request);
     }
+
+    const page = await handlePage(request);
+    if (page) return page;
 
     // Anything else: let the MCP handler answer (it returns 404).
     return handler(request, env, ctx);

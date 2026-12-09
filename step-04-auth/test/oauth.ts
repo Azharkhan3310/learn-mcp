@@ -39,6 +39,39 @@ export async function signUp(name = "Test User"): Promise<TestUser> {
 // Returns an access token for `user`, for the company selected on their
 // session (their personal company unless the test changed it).
 export async function accessToken(user: TestUser, resource = `${base}/mcp`): Promise<string> {
+  const client = await registerClient(resource);
+  const flow = await startAuthorize(client, resource);
+
+  // Signed in, so authorize sends us to the consent page with the request.
+  const toConsent = await call(flow.url, { headers: { Cookie: user.cookie } });
+  const consentUrl = new URL(locationOf(toConsent), base);
+  if (consentUrl.pathname !== "/consent") {
+    throw new Error(`expected a redirect to /consent, got ${consentUrl} (${toConsent.status} ${await toConsent.text()})`);
+  }
+
+  // What the consent page's Allow button does, called on Better Auth
+  // directly (test/pages.test.ts goes through the page itself).
+  const consent = await call("/api/auth/oauth2/consent", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Cookie: user.cookie, Origin: base },
+    body: JSON.stringify({ accept: true, oauth_query: consentUrl.search.slice(1) }),
+  });
+  if (!consent.ok) throw new Error(`consent failed: ${consent.status} ${await consent.text()}`);
+  const { url: callback } = await consent.json<{ url: string }>();
+  const code = new URL(callback).searchParams.get("code");
+  if (!code) throw new Error(`consent returned no code: ${callback}`);
+
+  const token = await exchangeCode(client, flow, code, resource);
+  if (!token.ok) throw new Error(`token failed: ${token.status} ${await token.text()}`);
+  const { access_token } = await token.json<{ access_token: string }>();
+  return access_token;
+}
+
+export type TestClient = { clientId: string };
+export type AuthorizeFlow = { url: string; verifier: string };
+
+// Dynamic Client Registration, as an MCP client without CIMD would do.
+export async function registerClient(resource = `${base}/mcp`): Promise<TestClient> {
   const register = await call("/api/auth/oauth2/register", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -67,55 +100,43 @@ export async function accessToken(user: TestUser, resource = `${base}/mcp`): Pro
       ).bind(crypto.randomUUID(), clientId, resource, now),
     ]);
   }
+  return { clientId };
+}
 
+// The /oauth2/authorize URL a client opens in the browser, with PKCE.
+export async function startAuthorize(client: TestClient, resource = `${base}/mcp`): Promise<AuthorizeFlow> {
   const verifier = randomString();
-  const challenge = await s256(verifier);
   const authorize = new URL("/api/auth/oauth2/authorize", base);
   authorize.search = new URLSearchParams({
     response_type: "code",
-    client_id: clientId,
+    client_id: client.clientId,
     redirect_uri: REDIRECT_URI,
     scope: "openid offline_access",
     state: randomString(),
-    code_challenge: challenge,
+    code_challenge: await s256(verifier),
     code_challenge_method: "S256",
     resource,
   }).toString();
+  return { url: authorize.toString(), verifier };
+}
 
-  // Signed in, so authorize sends us to the consent page with the request.
-  const toConsent = await call(authorize.toString(), { headers: { Cookie: user.cookie } });
-  const consentUrl = new URL(locationOf(toConsent), base);
-  if (consentUrl.pathname !== "/consent") {
-    throw new Error(`expected a redirect to /consent, got ${consentUrl} (${toConsent.status} ${await toConsent.text()})`);
-  }
-
-  // What the consent page's Allow button does.
-  const consent = await call("/api/auth/oauth2/consent", {
-    method: "POST",
-    headers: { "Content-Type": "application/json", Cookie: user.cookie, Origin: base },
-    body: JSON.stringify({ accept: true, oauth_query: consentUrl.search.slice(1) }),
-  });
-  if (!consent.ok) throw new Error(`consent failed: ${consent.status} ${await consent.text()}`);
-  const { url: callback } = await consent.json<{ url: string }>();
-  const code = new URL(callback).searchParams.get("code");
-  if (!code) throw new Error(`consent returned no code: ${callback}`);
-
-  const token = await call("/api/auth/oauth2/token", {
+// What the client does with the code once it is sent back.
+export function exchangeCode(client: TestClient, flow: AuthorizeFlow, code: string, resource = `${base}/mcp`) {
+  return call("/api/auth/oauth2/token", {
     method: "POST",
     headers: { "Content-Type": "application/x-www-form-urlencoded" },
     body: new URLSearchParams({
       grant_type: "authorization_code",
       code,
       redirect_uri: REDIRECT_URI,
-      client_id: clientId,
-      code_verifier: verifier,
+      client_id: client.clientId,
+      code_verifier: flow.verifier,
       resource,
     }),
   });
-  if (!token.ok) throw new Error(`token failed: ${token.status} ${await token.text()}`);
-  const { access_token } = await token.json<{ access_token: string }>();
-  return access_token;
 }
+
+export { REDIRECT_URI };
 
 // One signed-in user per test file, for tests that only need *a* valid
 // caller (the notes tests). Their token is fetched once, on first use.
