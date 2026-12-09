@@ -14,6 +14,13 @@
 			"id": "5b62d536addc4a4895291949901aaff8"
 		}
 	],
+	// The Worker's public origin, which Better Auth uses as its issuer and to
+	// build every URL in the discovery metadata. .dev.vars overrides it with
+	// http://localhost:8787 for local dev. BETTER_AUTH_SECRET is a secret:
+	// .dev.vars locally, `wrangler secret put` in production, never here.
+	"vars": {
+		"BETTER_AUTH_URL": "https://learn-mcp-step-04.azharkhan-mcp.workers.dev"
+	},
 	// Better Auth's database: users, sessions, companies, members and OAuth
 	// clients and tokens. Auth data only; business data goes to Neon from step 5.
 	// Migrations live in ./migrations and are applied with

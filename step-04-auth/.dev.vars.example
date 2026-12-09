@@ -1,0 +1,8 @@
+# Copy to .dev.vars (git-ignored) for `npm run dev` and `npm test`.
+# Generate the secret with Node's cryptographically secure generator:
+#   node -e "console.log(require('crypto').randomBytes(32).toString('base64'))"
+# In production, set it with: npx wrangler secret put BETTER_AUTH_SECRET
+BETTER_AUTH_SECRET=replace-with-a-generated-secret
+
+# Overrides the production URL in wrangler.jsonc while developing locally.
+BETTER_AUTH_URL=http://localhost:8787
