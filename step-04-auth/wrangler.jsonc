@@ -14,6 +14,18 @@
 			"id": "5b62d536addc4a4895291949901aaff8"
 		}
 	],
+	// Better Auth's database: users, sessions, companies, members and OAuth
+	// clients and tokens. Auth data only; business data goes to Neon from step 5.
+	// Migrations live in ./migrations and are applied with
+	// `wrangler d1 migrations apply AUTH_DB` (--local for dev and tests, --remote for production).
+	"d1_databases": [
+		{
+			"binding": "AUTH_DB",
+			"database_name": "learn-mcp-step-04-auth",
+			"database_id": "7b3ab079-9fb9-4dc7-9f4f-0405910c6730",
+			"migrations_dir": "migrations"
+		}
+	],
 	// Workers Logs: lets you see each /mcp request in the dashboard when a client can't connect.
 	"observability": {
 		"enabled": true
