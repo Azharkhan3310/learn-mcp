@@ -186,9 +186,18 @@ export function createPages(auth: Auth, env: PageEnv) {
     if (request.method !== "GET" && request.method !== "POST") {
       return new Response("Method not allowed", { status: 405, headers: { Allow: "GET, POST" } });
     }
-    // CSRF: a form post must come from one of our own pages. Browsers send
-    // Origin on every POST, so a missing one is refused too.
-    if (request.method === "POST" && request.headers.get("Origin") !== origin) {
+    // CSRF: a form post must come from one of our own pages.
+    if (request.method === "POST" && !isSameOriginPost(request, origin)) {
+      // A refused form post is a security event: log what the browser said
+      // about where it came from (no form data, no cookies).
+      console.warn(
+        JSON.stringify({
+          event: "form_post_refused",
+          path: url.pathname,
+          origin: request.headers.get("Origin"),
+          secFetchSite: request.headers.get("Sec-Fetch-Site"),
+        }),
+      );
       return errorPage("This form must be submitted from this site.", 403);
     }
     const handlers = { signIn, selectCompany, consent };
@@ -221,6 +230,27 @@ function describeClient(clientId: string | null, redirectUri: string | null) {
   return { idHost, redirectHost: hostOf(redirectUri) };
 }
 
+// Did this POST come from one of our own pages? Browsers tell us in two
+// headers that a page's script cannot set or change:
+//
+// - Origin: our origin when the page's referrer policy allows sending it.
+//   Under `no-referrer`, Chromium (Chrome, Edge) sends the literal "null"
+//   even for a same-origin form post, which is what broke sign-in in Edge.
+// - Sec-Fetch-Site: "same-origin" for a post from our own page, whatever
+//   the referrer policy; "same-site" or "cross-site" for anyone else.
+//
+// So: our exact origin passes. "null" or no Origin passes only when the
+// browser also says Sec-Fetch-Site: same-origin. Any other origin, or a
+// post the browser marks as cross-site, is refused. A sandboxed iframe
+// also sends Origin "null", but its Sec-Fetch-Site is cross-site.
+export function isSameOriginPost(request: Request, origin: string): boolean {
+  const sentOrigin = request.headers.get("Origin");
+  const fetchSite = request.headers.get("Sec-Fetch-Site");
+  if (fetchSite !== null && fetchSite !== "same-origin") return false;
+  if (sentOrigin === origin) return true;
+  return (sentOrigin === null || sentOrigin === "null") && fetchSite === "same-origin";
+}
+
 function field(form: FormData, name: string): string {
   const value = form.get(name);
   return typeof value === "string" ? value : "";
@@ -244,7 +274,11 @@ const SECURITY_HEADERS = {
   "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'",
   "X-Frame-Options": "DENY",
   "X-Content-Type-Options": "nosniff",
-  "Referrer-Policy": "no-referrer",
+  // Send the referrer (and so a real Origin on our own form posts) only to
+  // ourselves. Another site, such as the client we redirect to after
+  // consent, never sees our URLs with their signed query strings.
+  // (`no-referrer` made Chromium send "Origin: null" on our own forms.)
+  "Referrer-Policy": "same-origin",
   "Cache-Control": "no-store",
 };
 

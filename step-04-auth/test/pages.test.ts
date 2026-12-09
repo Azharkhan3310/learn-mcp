@@ -24,13 +24,26 @@ class Browser {
     return response;
   }
 
-  // Submits a form the way a browser does, Origin included.
-  submit(path: string, fields: Record<string, string>, origin: string | null = base): Promise<Response> {
+  // Submits a form with the headers a browser adds itself. By default, what
+  // Chrome and Edge send for a post from our own page under our
+  // Referrer-Policy: same-origin.
+  submit(path: string, fields: Record<string, string>, from: FormSource = SAME_ORIGIN): Promise<Response> {
     const headers: Record<string, string> = { "Content-Type": "application/x-www-form-urlencoded" };
-    if (origin) headers.Origin = origin;
+    if (from.origin !== undefined) headers.Origin = from.origin;
+    if (from.fetchSite !== undefined) headers["Sec-Fetch-Site"] = from.fetchSite;
     return this.go(path, { method: "POST", headers, body: new URLSearchParams(fields) });
   }
 }
+
+// What a browser says about where a form post came from: the Origin and
+// Sec-Fetch-Site headers (undefined = header not sent).
+type FormSource = { origin?: string; fetchSite?: string };
+
+// Our own page, Referrer-Policy: same-origin (what the pages send now).
+const SAME_ORIGIN: FormSource = { origin: base, fetchSite: "same-origin" };
+// Our own page under Referrer-Policy: no-referrer: Chromium sends the literal
+// "null". This is what Edge sent when sign-in broke.
+const SAME_ORIGIN_NO_REFERRER: FormSource = { origin: "null", fetchSite: "same-origin" };
 
 function location(response: Response): URL {
   const value = response.headers.get("Location");
@@ -190,11 +203,55 @@ describe("sign-in pages", () => {
     }
   });
 
-  it("refuses a form posted from another site", async () => {
-    const response = await new Browser().submit("/consent", { oauth_query: "sig=x", decision: "allow" }, "https://evil.example");
-    expect(response.status).toBe(403);
-    const noOrigin = await new Browser().submit("/consent", { oauth_query: "sig=x", decision: "allow" }, null);
-    expect(noOrigin.status).toBe(403);
+  it("sends Referrer-Policy: same-origin, so browsers send our real Origin", async () => {
+    const page = await new Browser().go("/sign-in?sig=x");
+    expect(page.headers.get("Referrer-Policy")).toBe("same-origin");
+  });
+
+  it("accepts the whole flow from a browser that sends Origin: null with Sec-Fetch-Site: same-origin", async () => {
+    // Edge's real request, as seen in the dev server's log, for every form.
+    const browser = new Browser();
+    const client = await registerClient();
+    const flow = await startAuthorize(client);
+    const signInPage = await browser.go(location(await browser.go(flow.url)).toString());
+    const afterSignUp = await browser.submit(
+      "/sign-in",
+      {
+        oauth_query: hiddenQuery(await signInPage.text()),
+        intent: "sign-up",
+        name: "Edge",
+        email: `edge-${crypto.randomUUID()}@example.com`,
+        password: "a-long-test-password",
+      },
+      SAME_ORIGIN_NO_REFERRER,
+    );
+    expect(afterSignUp.status).toBe(303);
+    const consentUrl = location(afterSignUp);
+    expect(consentUrl.pathname).toBe("/consent");
+
+    const consentPage = await (await browser.go(consentUrl.toString())).text();
+    const callback = location(
+      await browser.submit("/consent", { oauth_query: hiddenQuery(consentPage), decision: "allow" }, SAME_ORIGIN_NO_REFERRER),
+    );
+    expect(callback.searchParams.get("code")).toBeTruthy();
+  });
+
+  it("still refuses every cross-site form post", async () => {
+    const refused: Array<[string, FormSource]> = [
+      ["another site", { origin: "https://evil.example", fetchSite: "cross-site" }],
+      ["another site, without Sec-Fetch-Site (an older browser)", { origin: "https://evil.example" }],
+      ["a sandboxed iframe on another site (Origin: null)", { origin: "null", fetchSite: "cross-site" }],
+      ["a sibling subdomain", { origin: "https://other.workers.dev", fetchSite: "same-site" }],
+      ["our Origin but marked cross-site", { origin: base, fetchSite: "cross-site" }],
+      ["Origin: null with no Sec-Fetch-Site", { origin: "null" }],
+      ["no Origin and no Sec-Fetch-Site", {}],
+    ];
+    for (const [name, from] of refused) {
+      for (const path of ["/sign-in", "/select-company", "/consent"]) {
+        const response = await new Browser().submit(path, { oauth_query: "sig=x", decision: "allow" }, from);
+        expect(response.status, `${name} → ${path}`).toBe(403);
+      }
+    }
   });
 });
 
