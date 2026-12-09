@@ -1,0 +1,21 @@
+{
+	"$schema": "node_modules/wrangler/config-schema.json",
+	// Each step deploys as its own Worker, so earlier steps stay live while they are graded.
+	"name": "learn-mcp-step-03",
+	"main": "src/index.ts",
+	// Today's date in UTC. No nodejs_compat flag: Node.js compatibility is on by default from 2026-08-04.
+	"compatibility_date": "2026-12-09",
+	// The notes live in Workers KV, which every copy of the Worker can read.
+	// This step's own namespace, learn-mcp-step-03-notes. Local dev and tests
+	// use a local KV simulation instead.
+	"kv_namespaces": [
+		{
+			"binding": "NOTES",
+			"id": "5ccf4eb6b89943fc8851063b5419c3de"
+		}
+	],
+	// Workers Logs: lets you see each /mcp request in the dashboard when a client can't connect.
+	"observability": {
+		"enabled": true
+	}
+}
