@@ -1,15 +1,17 @@
 import { env, exports } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
-import { base, exchangeCode, REDIRECT_URI, registerClient, startAuthorize, withToken } from "./oauth";
+import { base, exchangeCode, randomIp, REDIRECT_URI, registerClient, startAuthorize, withToken } from "./oauth";
 
 // The sign-in pages, driven the way a person's browser drives them: follow
 // redirects, keep cookies, submit forms from our own origin.
 
 class Browser {
   private cookies = new Map<string, string>();
+  private ip = randomIp();
 
   async go(url: string, init: RequestInit = {}): Promise<Response> {
     const headers = new Headers(init.headers);
+    headers.set("CF-Connecting-IP", this.ip);
     if (this.cookies.size) {
       headers.set("Cookie", [...this.cookies].map(([k, v]) => `${k}=${v}`).join("; "));
     }

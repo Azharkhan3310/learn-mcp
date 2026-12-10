@@ -36,7 +36,12 @@ const handler = createMcpHandler(
       identity: identityFromAuthInfo(authInfo),
       onNotesChanged: () => handler.notify.resourcesChanged(),
     }),
-  { route: "/mcp" },
+  {
+    route: "/mcp",
+    // No CORS headers. Claude and ChatGPT call /mcp from their own servers,
+    // so no web page needs to; the default would allow every origin ("*").
+    corsOptions: false,
+  },
 );
 
 // /mcp only runs with a valid access token. requireMcpAuth checks the token's

@@ -28,30 +28,30 @@ export function createPages(auth: Auth, env: PageEnv) {
 
   // Calls a Better Auth endpoint as the signed-in browser would.
   async function callAuth(path: string, body: unknown, request: Request): Promise<Response> {
+    const headers = new Headers({
+      "Content-Type": "application/json",
+      Accept: "application/json",
+      Origin: origin,
+      Cookie: request.headers.get("Cookie") ?? "",
+    });
+    // Whose request this really is, so rate limits count each visitor apart.
+    const ip = request.headers.get("CF-Connecting-IP");
+    if (ip) headers.set("CF-Connecting-IP", ip);
     return auth.handler(
-      new Request(`${origin}/api/auth${path}`, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Accept: "application/json",
-          Origin: origin,
-          Cookie: request.headers.get("Cookie") ?? "",
-        },
-        body: JSON.stringify(body),
-      }),
+      new Request(`${origin}/api/auth${path}`, { method: "POST", headers, body: JSON.stringify(body) }),
     );
   }
 
   // Better Auth answers a flow step with JSON { redirect: true, url }. Turn it
   // into a real redirect, carrying any cookies it set (the session, after
   // sign-in).
-  async function followAuth(response: Response): Promise<Response | { error: string }> {
+  async function followAuth(response: Response): Promise<Response | { error: string; status: number }> {
     const body = await response
       .clone()
       .json<{ url?: string; message?: string; error_description?: string }>()
       .catch(() => null);
     if (!response.ok || !body?.url) {
-      return { error: body?.message ?? body?.error_description ?? "Something went wrong. Please try again." };
+      return { error: body?.message ?? body?.error_description ?? "Something went wrong. Please try again.", status: response.status === 429 ? 429 : 400 };
     }
     const redirect = new Response(null, { status: 303, headers: { Location: new URL(body.url, origin).toString() } });
     for (const cookie of response.headers.getSetCookie()) redirect.headers.append("Set-Cookie", cookie);
@@ -96,7 +96,7 @@ export function createPages(auth: Auth, env: PageEnv) {
     const next = await followAuth(response);
     if (next instanceof Response) return next;
     // Never echo the password back; the error text is escaped like the rest.
-    return signInPage({ oauthQuery, email, name, error: next.error }, 400);
+    return signInPage({ oauthQuery, email, name, error: next.error }, next.status);
   }
 
   // ---------------------------------------------------------- /select-company
@@ -129,7 +129,7 @@ export function createPages(auth: Auth, env: PageEnv) {
     }
     const next = await followAuth(await callAuth("/oauth2/continue", { postLogin: true, oauth_query: oauthQuery }, request));
     if (next instanceof Response) return next;
-    return selectCompanyPage({ oauthQuery, companies, current: orgId, error: next.error }, 400);
+    return selectCompanyPage({ oauthQuery, companies, current: orgId, error: next.error }, next.status);
   }
 
   async function companiesOf(userId: string): Promise<Company[]> {
@@ -175,7 +175,7 @@ export function createPages(auth: Auth, env: PageEnv) {
     const accept = field(form, "decision") === "allow";
     const next = await followAuth(await callAuth("/oauth2/consent", { accept, oauth_query: oauthQuery }, request));
     if (next instanceof Response) return next;
-    return errorPage(next.error, 400);
+    return errorPage(next.error, next.status);
   }
 
   // Returns a response for one of our pages, or null for any other path.

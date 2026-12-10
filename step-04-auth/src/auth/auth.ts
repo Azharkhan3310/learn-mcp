@@ -20,6 +20,19 @@ export function mcpResource(env: Pick<AuthEnv, "BETTER_AUTH_URL">): string {
   return `${env.BETTER_AUTH_URL}/mcp`;
 }
 
+// Better Auth falls back to a secret published in its own source code when
+// none is set, and only refuses that when NODE_ENV is "production", which a
+// Worker doesn't set. Anyone could forge our session cookies with it, so we
+// check for ourselves and refuse to start.
+function requireSecret(secret: string | undefined): string {
+  if (!secret || secret.length < 32) {
+    throw new Error(
+      "BETTER_AUTH_SECRET is missing or shorter than 32 characters. Set it in .dev.vars, or with `npx wrangler secret put BETTER_AUTH_SECRET` in production.",
+    );
+  }
+  return secret;
+}
+
 // A factory rather than a module-level instance, so the same configuration
 // serves the Worker (with the real D1 binding) and the CLI (without one).
 // The CLI passes `schemaDatabase`, an empty in-memory SQLite database the
@@ -34,7 +47,7 @@ export function createAuth(env: AuthEnv, schemaDatabase?: BetterAuthOptions["dat
 
     // Signs and encrypts cookies and internal tokens. A Worker secret, never
     // in code or git. Rotating it signs everyone out.
-    secret: env.BETTER_AUTH_SECRET,
+    secret: requireSecret(env.BETTER_AUTH_SECRET),
 
     // Better Auth talks to D1 natively: pass the binding and it uses SQLite
     // SQL. D1 holds auth data only (users, sessions, companies, OAuth clients
@@ -52,6 +65,27 @@ export function createAuth(env: AuthEnv, schemaDatabase?: BetterAuthOptions["dat
     // anyone holding a browser session. An MCP server must only issue tokens
     // through the OAuth flow, so we switch that endpoint off.
     disabledPaths: ["/token"],
+
+    // Slows down password guessing and sign-up spam. Better Auth only turns
+    // this on when NODE_ENV is "production", which a Worker doesn't set, so we
+    // turn it on ourselves. The counters live in D1: in memory, each isolate
+    // would count on its own. Limits are per IP address and per endpoint
+    // (windows in seconds); every other endpoint gets 100 requests per 10 s.
+    rateLimit: {
+      enabled: true,
+      storage: "database",
+      customRules: {
+        "/sign-in/email": { window: 300, max: 10 },
+        "/sign-up/email": { window: 300, max: 10 },
+      },
+    },
+    advanced: {
+      ipAddress: {
+        // Cloudflare sets this header itself, so a caller can't fake it.
+        // The default, X-Forwarded-For, can be sent by anyone.
+        ipAddressHeaders: ["cf-connecting-ip"],
+      },
+    },
 
     databaseHooks: {
       user: {
@@ -128,6 +162,19 @@ export function createAuth(env: AuthEnv, schemaDatabase?: BetterAuthOptions["dat
         // the user; offline_access lets Claude and ChatGPT get a refresh
         // token, so the user isn't asked to sign in again every hour.
         scopes: ["openid", "profile", "email", "offline_access"],
+
+        // Only what Claude and ChatGPT use: a person signs in and approves.
+        // The default also allows client_credentials, which gives an app a
+        // token with no user behind it.
+        grantTypes: ["authorization_code", "refresh_token"],
+
+        // These two are called by the AI app's own servers, so many users
+        // share a few IP addresses: the defaults (20 and 5 a minute) would
+        // block real sign-ins.
+        rateLimit: {
+          token: { window: 60, max: 300 },
+          register: { window: 60, max: 30 },
+        },
 
         // Dynamic Client Registration: only a fallback. The 2026-07-28 spec
         // prefers Client ID Metadata Documents (cimd() below) and still

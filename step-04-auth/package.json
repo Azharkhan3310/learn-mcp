@@ -9,7 +9,7 @@
     "deploy": "wrangler deploy",
     "typecheck": "wrangler types && tsc",
     "test": "vitest run",
-    "db:generate": "auth generate --config auth.config.ts --output migrations/0001_better_auth.sql --yes",
+    "db:generate": "auth generate --config auth.config.ts --output .wrangler/better-auth-schema.sql --yes",
     "db:migrate:local": "wrangler d1 migrations apply AUTH_DB --local",
     "db:migrate:remote": "wrangler d1 migrations apply AUTH_DB --remote"
   },

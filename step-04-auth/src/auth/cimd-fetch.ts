@@ -38,6 +38,13 @@ export const fetchClientMetadataResource: ClientMetadataResourceFetch = async (i
     throw new Error(`Client metadata request was redirected (HTTP ${response.status}); redirects are not followed`);
   }
 
+  // A 304 has no body, and the Response constructor throws if given one (even
+  // an empty one), so pass on just the status and headers.
+  if (response.status === 304) {
+    await response.body?.cancel();
+    return new Response(null, { status: 304, statusText: response.statusText, headers: response.headers });
+  }
+
   const declaredLength = Number(response.headers.get("content-length") ?? "0");
   if (declaredLength > MAX_BYTES) {
     await response.body?.cancel();

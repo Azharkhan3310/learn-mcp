@@ -13,8 +13,14 @@ import { env, exports } from "cloudflare:workers";
 export const base = env.BETTER_AUTH_URL;
 const REDIRECT_URI = "https://client.example/callback";
 
-const call = (path: string, init: RequestInit = {}) =>
-  exports.default.fetch(new Request(new URL(path, base), { redirect: "manual", ...init }));
+// A made-up client IP address, so the tests don't share one rate limit.
+export const randomIp = () => `10.${[...crypto.getRandomValues(new Uint8Array(3))].join(".")}`;
+
+const call = (path: string, init: RequestInit = {}) => {
+  const request = new Request(new URL(path, base), { redirect: "manual", ...init });
+  request.headers.set("CF-Connecting-IP", randomIp());
+  return exports.default.fetch(request);
+};
 
 export type TestUser = { email: string; userId: string; orgId: string; cookie: string };
 
