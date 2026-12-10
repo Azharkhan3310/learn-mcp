@@ -1,5 +1,6 @@
 import { env, exports } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
+import { toolRequest } from "./mcp";
 import { base, exchangeCode, randomIp, REDIRECT_URI, registerClient, startAuthorize, withToken } from "./oauth";
 
 // The sign-in pages, driven the way a person's browser drives them: follow
@@ -58,6 +59,13 @@ function hiddenQuery(page: string): string {
   const match = /name="oauth_query" value="([^"]*)"/.exec(page);
   if (!match) throw new Error("page has no oauth_query field");
   return match[1]!.replace(/&amp;/g, "&").replace(/&quot;/g, '"').replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&#39;/g, "'");
+}
+
+// The consent form's hidden fields.
+function consentFields(page: string) {
+  const orgId = /name="org_id" value="([^"]*)"/.exec(page)?.[1];
+  if (!orgId) throw new Error("page has no org_id field");
+  return { oauth_query: hiddenQuery(page), org_id: orgId };
 }
 
 // Starts a connection in a fresh browser and creates an account on /sign-in.
@@ -147,7 +155,7 @@ describe("sign-in pages", () => {
     expect(toConsent.pathname).toBe("/consent");
     const consentPage = await (await browser.go(toConsent.toString())).text();
     expect(consentPage).toContain("Al-Noor &lt;Traders&gt;");
-    const callback = location(await browser.submit("/consent", { oauth_query: hiddenQuery(consentPage), decision: "allow" }));
+    const callback = location(await browser.submit("/consent", { ...consentFields(consentPage), decision: "allow" }));
     const token = await exchangeCode(client, flow, callback.searchParams.get("code")!);
     const { access_token } = await token.json<{ access_token: string }>();
     const claims = JSON.parse(atob(access_token.split(".")[1]!.replace(/-/g, "+").replace(/_/g, "/"))) as { org_id: string };
@@ -233,7 +241,7 @@ describe("sign-in pages", () => {
 
     const consentPage = await (await browser.go(consentUrl.toString())).text();
     const callback = location(
-      await browser.submit("/consent", { oauth_query: hiddenQuery(consentPage), decision: "allow" }, SAME_ORIGIN_NO_REFERRER),
+      await browser.submit("/consent", { ...consentFields(consentPage), decision: "allow" }, SAME_ORIGIN_NO_REFERRER),
     );
     expect(callback.searchParams.get("code")).toBeTruthy();
   });
@@ -264,7 +272,7 @@ describe("consent", () => {
     // Nothing granted while the user is still looking at the page.
     expect(await consentCount(email)).toBe(0);
 
-    const callback = location(await browser.submit("/consent", { oauth_query: hiddenQuery(page), decision: "allow" }));
+    const callback = location(await browser.submit("/consent", { ...consentFields(page), decision: "allow" }));
     expect(`${callback.origin}${callback.pathname}`).toBe(REDIRECT_URI);
     const code = callback.searchParams.get("code");
     expect(code).toBeTruthy();
@@ -273,33 +281,7 @@ describe("consent", () => {
     const token = await exchangeCode(client, flow, code!);
     expect(token.status).toBe(200);
     const { access_token } = await token.json<{ access_token: string }>();
-    const mcp = await withToken(
-      new Request(`${base}/mcp`, {
-        method: "POST",
-        headers: {
-          Host: new URL(base).host,
-          "Content-Type": "application/json",
-          Accept: "application/json, text/event-stream",
-          "MCP-Protocol-Version": "2026-07-28",
-          "Mcp-Method": "tools/call",
-          "Mcp-Name": "whoami",
-        },
-        body: JSON.stringify({
-          jsonrpc: "2.0",
-          id: 1,
-          method: "tools/call",
-          params: {
-            name: "whoami",
-            arguments: {},
-            _meta: {
-              "io.modelcontextprotocol/protocolVersion": "2026-07-28",
-              "io.modelcontextprotocol/clientCapabilities": {},
-            },
-          },
-        }),
-      }),
-      access_token,
-    );
+    const mcp = await withToken(toolRequest("whoami"), access_token);
     expect(mcp.status).toBe(200);
   });
 
@@ -307,7 +289,7 @@ describe("consent", () => {
     const { browser, email, next } = await signUpThroughPages("Deny");
     const page = await (await browser.go(next.toString())).text();
 
-    const callback = location(await browser.submit("/consent", { oauth_query: hiddenQuery(page), decision: "deny" }));
+    const callback = location(await browser.submit("/consent", { ...consentFields(page), decision: "deny" }));
     expect(`${callback.origin}${callback.pathname}`).toBe(REDIRECT_URI);
     expect(callback.searchParams.get("error")).toBe("access_denied");
     expect(callback.searchParams.has("code")).toBe(false);
@@ -323,8 +305,22 @@ describe("consent", () => {
   it("treats anything other than an explicit Allow as Deny", async () => {
     const { browser, email, next } = await signUpThroughPages("Tamper");
     const page = await (await browser.go(next.toString())).text();
-    const callback = location(await browser.submit("/consent", { oauth_query: hiddenQuery(page), decision: "yes please" }));
+    const callback = location(await browser.submit("/consent", { ...consentFields(page), decision: "yes please" }));
     expect(callback.searchParams.get("error")).toBe("access_denied");
+    expect(await consentCount(email)).toBe(0);
+  });
+
+  it("refuses Allow if the session's company changed after the page was shown", async () => {
+    const { browser, email, next } = await signUpThroughPages("Switched");
+    const page = await (await browser.go(next.toString())).text();
+    // As if the user picked another company in a second tab.
+    await env.AUTH_DB.prepare(
+      `UPDATE session SET activeOrganizationId = 'another-company' WHERE userId = (SELECT id FROM "user" WHERE email = ?)`,
+    )
+      .bind(email)
+      .run();
+    const response = await browser.submit("/consent", { ...consentFields(page), decision: "allow" });
+    expect(response.status).toBe(409);
     expect(await consentCount(email)).toBe(0);
   });
 
@@ -332,7 +328,7 @@ describe("consent", () => {
     const { browser, next } = await signUpThroughPages("Edited");
     const page = await (await browser.go(next.toString())).text();
     const edited = hiddenQuery(page).replace(/scope=[^&]*/, "scope=openid%20offline_access%20email");
-    const response = await browser.submit("/consent", { oauth_query: edited, decision: "allow" });
+    const response = await browser.submit("/consent", { ...consentFields(page), oauth_query: edited, decision: "allow" });
     expect(response.status).toBe(400);
     expect(response.headers.has("Location")).toBe(false);
   });

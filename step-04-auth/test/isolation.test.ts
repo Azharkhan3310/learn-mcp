@@ -1,16 +1,11 @@
-import { env } from "cloudflare:workers";
+import { env, exports } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
+import { mcpRequest } from "./mcp";
 import { accessToken, base, signUp, type TestUser, withToken } from "./oauth";
 
 // Per-user notes and the admin-only tool, through the real Worker with real
 // tokens: two users, one of them demoted or in another company, each calling
 // /mcp as themselves.
-
-const PROTOCOL_VERSION = "2026-07-28";
-const META = {
-  "io.modelcontextprotocol/protocolVersion": PROTOCOL_VERSION,
-  "io.modelcontextprotocol/clientCapabilities": {},
-};
 
 type Caller = TestUser & { token: string };
 type RpcBody = {
@@ -30,22 +25,7 @@ async function caller(name: string): Promise<Caller> {
 }
 
 async function rpc(who: Caller, method: string, params: Record<string, unknown>, name?: string): Promise<RpcBody> {
-  const headers: Record<string, string> = {
-    Host: new URL(base).host,
-    "Content-Type": "application/json",
-    Accept: "application/json, text/event-stream",
-    "MCP-Protocol-Version": PROTOCOL_VERSION,
-    "Mcp-Method": method,
-  };
-  if (name) headers["Mcp-Name"] = name;
-  const response = await withToken(
-    new Request(`${base}/mcp`, {
-      method: "POST",
-      headers,
-      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params: { ...params, _meta: META } }),
-    }),
-    who.token,
-  );
+  const response = await withToken(mcpRequest(method, params, { name }), who.token);
   // A tool error is a 200 with isError; a protocol error (such as a resource
   // that isn't found) is a JSON-RPC error, which may come with a 4xx status.
   // Either way it is never a sign-in problem.
@@ -122,7 +102,93 @@ describe("notes are per user", () => {
   });
 });
 
+describe("companies are isolated", () => {
+  // The hard case: the same person in two companies, so only the company in
+  // the token tells the two connections apart.
+  it("keeps one user's notes in two companies apart", async () => {
+    const first = await caller("Two Companies");
+    const id = await createNote(first, "Only in the first company");
+
+    // Move to a second company and connect again.
+    const other = await signUp("Second Company");
+    await env.AUTH_DB.prepare(
+      `INSERT INTO member (id, organizationId, userId, role, createdAt) VALUES (?, ?, ?, 'member', ?)`,
+    )
+      .bind(crypto.randomUUID(), other.orgId, first.userId, Date.now())
+      .run();
+    await env.AUTH_DB.prepare(`DELETE FROM member WHERE userId = ? AND organizationId = ?`)
+      .bind(first.userId, first.orgId)
+      .run();
+    await env.AUTH_DB.prepare(`UPDATE session SET activeOrganizationId = ? WHERE userId = ?`)
+      .bind(other.orgId, first.userId)
+      .run();
+    const second: Caller = { ...first, orgId: other.orgId, token: await accessToken(first) };
+
+    // Back in both companies, with one token for each.
+    await env.AUTH_DB.prepare(
+      `INSERT INTO member (id, organizationId, userId, role, createdAt) VALUES (?, ?, ?, 'admin', ?)`,
+    )
+      .bind(crypto.randomUUID(), first.orgId, first.userId, Date.now())
+      .run();
+
+    expect((await callTool(first, "get_note", { id })).result?.isError).toBeFalsy();
+    expect((await callTool(second, "get_note", { id })).result?.isError).toBe(true);
+    expect((await callTool(second, "list_notes")).result?.structuredContent?.notes).toEqual([]);
+    // The role is per company too: admin of the first, member of the second.
+    expect((await callTool(first, "list_company_members")).result?.isError).toBeFalsy();
+    expect((await callTool(second, "list_company_members")).result?.isError).toBe(true);
+  });
+
+  it("gives nothing away when another user's cursor is used", async () => {
+    const ayesha = await caller("Ayesha");
+    const bilal = await caller("Bilal");
+    const mine = [await createNote(ayesha, "One"), await createNote(ayesha, "Two"), await createNote(ayesha, "Three")];
+    const page = await callTool(ayesha, "list_notes", { limit: 1 });
+    const cursor = page.result?.structuredContent?.nextCursor;
+    expect(cursor).toBeTypeOf("string");
+
+    const stolen = JSON.stringify(await callTool(bilal, "list_notes", { cursor }));
+    for (const id of mine) expect(stolen).not.toContain(id);
+  });
+
+  it("doesn't autocomplete another user's note IDs", async () => {
+    const ayesha = await caller("Ayesha");
+    const bilal = await caller("Bilal");
+    const id = await createNote(ayesha, "Completed");
+    const complete = (who: Caller) =>
+      rpc(who, "completion/complete", {
+        ref: { type: "ref/resource", uri: "note://{id}" },
+        argument: { name: "id", value: id.slice(0, 4) },
+      });
+    expect(JSON.stringify(await complete(ayesha))).toContain(id);
+    expect(JSON.stringify(await complete(bilal))).not.toContain(id);
+  });
+
+  it("marks everything that depends on the caller as private to them", async () => {
+    const ayesha = await caller("Ayesha");
+    const id = await createNote(ayesha, "Private cache");
+    const list = await rpc(ayesha, "resources/list", {});
+    const read = await rpc(ayesha, "resources/read", { uri: `note://${id}` }, `note://${id}`);
+    expect(list.result).toMatchObject({ cacheScope: "private" });
+    expect(read.result).toMatchObject({ cacheScope: "private" });
+  });
+});
+
 describe("list_company_members", () => {
+  // The same list, asked for through the browser session instead of the tool.
+  it.each(["list-members", "get-full-organization", "list-invitations", "../organization/list-members"])(
+    "can't be read around through /api/auth/organization/%s",
+    async (path) => {
+      const member = await signUp("Around");
+      await env.AUTH_DB.prepare(`UPDATE member SET role = 'member' WHERE userId = ?`).bind(member.userId).run();
+      const response = await exports.default.fetch(
+        new Request(`${base}/api/auth/organization/${path}`, { headers: { Cookie: member.cookie } }),
+      );
+      expect(response.status).toBe(404);
+      expect(await response.text()).not.toContain(member.email);
+    },
+  );
+
   it("lists the company's members for an admin", async () => {
     const admin = await caller("Sana");
     const body = await callTool(admin, "list_company_members");

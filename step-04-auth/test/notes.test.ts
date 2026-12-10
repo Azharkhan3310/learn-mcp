@@ -1,8 +1,7 @@
 import { env } from "cloudflare:workers";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { mcpRequest, toolRequest } from "./mcp";
 import { authed } from "./oauth";
-
-const PROTOCOL_VERSION = "2026-07-28";
 
 type ToolResult = {
   isError?: boolean;
@@ -11,46 +10,15 @@ type ToolResult = {
   structuredContent?: Record<string, unknown>;
 };
 
-type RpcResponse = { id: number; result?: ToolResult; error?: { message: string } };
-
-let nextId = 1;
+type RpcResponse = { result?: ToolResult; error?: { message: string } };
 
 // Sends one tools/call the way a 2026-07-28 client does: no session and no
 // initialize call. Every call is a separate HTTP request, so anything a tool
 // kept in memory instead of KV would not be a fair test of a real client.
 async function callTool(name: string, args: Record<string, unknown>): Promise<RpcResponse> {
-  const id = nextId++;
-  const response = await authed(
-    new Request("http://localhost/mcp", {
-      method: "POST",
-      headers: {
-        // The handler checks Host against an allow-list to block DNS rebinding.
-        Host: "localhost",
-        "Content-Type": "application/json",
-        Accept: "application/json, text/event-stream",
-        "MCP-Protocol-Version": PROTOCOL_VERSION,
-        "Mcp-Method": "tools/call",
-        "Mcp-Name": name,
-      },
-      body: JSON.stringify({
-        jsonrpc: "2.0",
-        id,
-        method: "tools/call",
-        params: {
-          name,
-          arguments: args,
-          _meta: {
-            "io.modelcontextprotocol/protocolVersion": PROTOCOL_VERSION,
-            "io.modelcontextprotocol/clientCapabilities": {},
-          },
-        },
-      }),
-    }),
-  );
+  const response = await authed(toolRequest(name, args));
   expect(response.status).toBe(200);
-  const body = (await response.json()) as RpcResponse;
-  expect(body.id).toBe(id);
-  return body;
+  return response.json<RpcResponse>();
 }
 
 // A call the server refused, either as a JSON-RPC error or as a tool error.
@@ -72,29 +40,7 @@ type ListedTool = {
 };
 
 async function listTools(): Promise<ListedTool[]> {
-  const response = await authed(
-    new Request("http://localhost/mcp", {
-      method: "POST",
-      headers: {
-        Host: "localhost",
-        "Content-Type": "application/json",
-        Accept: "application/json, text/event-stream",
-        "MCP-Protocol-Version": PROTOCOL_VERSION,
-        "Mcp-Method": "tools/list",
-      },
-      body: JSON.stringify({
-        jsonrpc: "2.0",
-        id: nextId++,
-        method: "tools/list",
-        params: {
-          _meta: {
-            "io.modelcontextprotocol/protocolVersion": PROTOCOL_VERSION,
-            "io.modelcontextprotocol/clientCapabilities": {},
-          },
-        },
-      }),
-    }),
-  );
+  const response = await authed(mcpRequest("tools/list"));
   expect(response.status).toBe(200);
   const body = (await response.json()) as { result: { tools: ListedTool[] } };
   return body.result.tools;

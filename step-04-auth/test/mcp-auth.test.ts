@@ -1,44 +1,12 @@
 import { env, exports } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
+import { toolRequest } from "./mcp";
 import { accessToken, base, signUp, withToken } from "./oauth";
 
 // The /mcp front door: no token, a bad token, a token for another server,
 // and a valid token whose identity reaches the tool handler.
 
-const PROTOCOL_VERSION = "2026-07-28";
-
-function mcpRequest(method: string, params: Record<string, unknown> = {}, name?: string): Request {
-  const headers: Record<string, string> = {
-    // Real clients always send Host; the MCP handler refuses a request without
-    // one (its DNS-rebinding check).
-    Host: new URL(base).host,
-    "Content-Type": "application/json",
-    Accept: "application/json, text/event-stream",
-    "MCP-Protocol-Version": PROTOCOL_VERSION,
-    "Mcp-Method": method,
-  };
-  if (name) headers["Mcp-Name"] = name;
-  return new Request(`${base}/mcp`, {
-    method: "POST",
-    headers,
-    body: JSON.stringify({
-      jsonrpc: "2.0",
-      id: 1,
-      method,
-      // 2026-07-28: every request carries its own protocol envelope, since
-      // there is no session or initialize call.
-      params: {
-        ...params,
-        _meta: {
-          "io.modelcontextprotocol/protocolVersion": PROTOCOL_VERSION,
-          "io.modelcontextprotocol/clientCapabilities": {},
-        },
-      },
-    }),
-  });
-}
-
-const whoamiRequest = () => mcpRequest("tools/call", { name: "whoami", arguments: {} }, "whoami");
+const whoamiRequest = () => toolRequest("whoami");
 
 type WhoamiBody = { result?: { structuredContent?: { userId: string; orgId: string; role: string } } };
 
@@ -107,7 +75,7 @@ describe("/mcp with a valid token", () => {
     const user = await signUp("Sana");
     const token = await accessToken(user);
     const response = await withToken(
-      mcpRequest("tools/call", { name: "whoami", arguments: { orgId: "someone-elses-company" } }, "whoami"),
+      toolRequest("whoami", { orgId: "someone-elses-company" }),
       token,
     );
     const body = await response.json<WhoamiBody & { error?: unknown }>();

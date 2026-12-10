@@ -1,6 +1,7 @@
 import { env, exports } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
 import { createAuth } from "../src/auth/auth";
+import { mcpRequest } from "./mcp";
 import { accessToken, base, randomIp, signUp, withToken } from "./oauth";
 
 // Regression tests for the step 4 security review.
@@ -14,29 +15,7 @@ const post = (path: string, body: unknown, ip = randomIp()) =>
     }),
   );
 
-const toolsList = (headers: Record<string, string> = {}) =>
-  new Request(`${base}/mcp`, {
-    method: "POST",
-    headers: {
-      Host: new URL(base).host,
-      "Content-Type": "application/json",
-      Accept: "application/json, text/event-stream",
-      "MCP-Protocol-Version": "2026-07-28",
-      "Mcp-Method": "tools/list",
-      ...headers,
-    },
-    body: JSON.stringify({
-      jsonrpc: "2.0",
-      id: 1,
-      method: "tools/list",
-      params: {
-        _meta: {
-          "io.modelcontextprotocol/protocolVersion": "2026-07-28",
-          "io.modelcontextprotocol/clientCapabilities": {},
-        },
-      },
-    }),
-  });
+const toolsList = (headers?: Record<string, string>) => mcpRequest("tools/list", {}, { headers });
 
 describe("access tokens", () => {
   it("accepts only an unexpired token from our issuer, for this server, with an unbroken signature", async () => {

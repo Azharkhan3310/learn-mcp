@@ -1,15 +1,12 @@
 import { createMcpHandler } from "agents/mcp/server";
 import { env } from "cloudflare:workers";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { authed } from "./oauth";
 import { createServer } from "../src/server";
-
-const PROTOCOL_VERSION = "2026-07-28";
+import { mcpRequest } from "./mcp";
+import { authed } from "./oauth";
 
 type RpcError = { code: number; message: string };
-type RpcResponse<T> = { id: number; result?: T; error?: RpcError };
-
-let nextId = 1;
+type RpcResponse<T> = { result?: T; error?: RpcError };
 
 type Fetcher = (request: Request) => Promise<Response>;
 // Every request goes through the Worker with a valid access token, as a
@@ -24,37 +21,9 @@ async function rpc<T>(
   name?: string,
   fetcher: Fetcher = worker,
 ): Promise<RpcResponse<T>> {
-  const id = nextId++;
-  const headers: Record<string, string> = {
-    Host: "localhost",
-    "Content-Type": "application/json",
-    Accept: "application/json, text/event-stream",
-    "MCP-Protocol-Version": PROTOCOL_VERSION,
-    "Mcp-Method": method,
-  };
-  if (name) headers["Mcp-Name"] = name;
-  const response = await fetcher(
-    new Request("http://localhost/mcp", {
-      method: "POST",
-      headers,
-      body: JSON.stringify({
-        jsonrpc: "2.0",
-        id,
-        method,
-        params: {
-          ...params,
-          _meta: {
-            "io.modelcontextprotocol/protocolVersion": PROTOCOL_VERSION,
-            "io.modelcontextprotocol/clientCapabilities": {},
-          },
-        },
-      }),
-    }),
-  );
+  const response = await fetcher(mcpRequest(method, params, { name }));
   expect(response.status).toBe(200);
-  const body = (await response.json()) as RpcResponse<T>;
-  expect(body.id).toBe(id);
-  return body;
+  return response.json<RpcResponse<T>>();
 }
 
 type ToolResult = { isError?: boolean; structuredContent?: Record<string, unknown> };

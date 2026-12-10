@@ -1,6 +1,6 @@
 import type { McpServer } from "@modelcontextprotocol/server";
-import type { Identity } from "../auth/identity";
 import { z } from "zod";
+import type { Identity } from "../auth/identity";
 import { listNotes, NoteSummary } from "../notes/store";
 import { storageError } from "./errors";
 
@@ -34,7 +34,7 @@ export function registerListNotes(server: McpServer, owner: Identity): void {
     {
       title: "List notes",
       description:
-        "List the saved notes, a page at a time, with each note's ID, title, category and creation time but not its text. Use this to see what notes exist or to find a note's ID; use get_note to read one note in full. A note created in the last minute may not appear yet.",
+        "List the signed-in user's own notes, a page at a time, with each note's ID, title, category and creation time but not its text. Use this to see what notes exist or to find a note's ID; use get_note to read one note in full. A note created in the last minute may not appear yet.",
       inputSchema: ListNotesInput,
       outputSchema: ListNotesOutput,
       annotations: {

@@ -82,8 +82,17 @@ const protectedMcp = requireMcpAuth(
 );
 
 export default {
-  async fetch(request, env, ctx) {
+  // Every path the Worker answers, in one place.
+  async fetch(request) {
     const { pathname } = new URL(request.url);
+
+    // The organization plugin also serves its own HTTP endpoints, and some let
+    // any member read the company's member list, which only admins may see
+    // here (list_company_members). Nothing calls them over HTTP, since our
+    // pages call Better Auth directly, so they are closed to everyone.
+    if (pathname.startsWith("/api/auth/organization/")) {
+      return new Response("Not Found", { status: 404 });
+    }
 
     // Better Auth's own endpoints (sign-in, sign-up, /oauth2/*, /jwks) and the
     // OAuth discovery documents clients fetch after a 401:
@@ -100,8 +109,7 @@ export default {
     const page = await handlePage(request);
     if (page) return page;
 
-    // Anything else: let the MCP handler answer (it returns 404).
-    return handler(request, env, ctx);
+    return new Response("Not Found", { status: 404 });
   },
 } satisfies ExportedHandler<Env>;
 

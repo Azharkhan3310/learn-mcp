@@ -159,6 +159,7 @@ export function createPages(auth: Auth, env: PageEnv) {
         oauthQuery,
         client: describeClient(params.get("client_id"), params.get("redirect_uri")),
         scopes: (params.get("scope") ?? "").split(" ").filter(Boolean),
+        orgId,
         company: company?.name ?? null,
         email: session.user.email,
       });
@@ -173,6 +174,13 @@ export function createPages(auth: Auth, env: PageEnv) {
     // or unexpected value, is a Deny: Better Auth then stores no consent,
     // issues no code, and sends the client error=access_denied.
     const accept = field(form, "decision") === "allow";
+
+    // The token is issued for the session's company. Another tab may have
+    // switched it since this page was shown, so check it is still the company
+    // the user read here: they never allow one and grant another.
+    if (accept && field(form, "org_id") !== session.session.activeOrganizationId) {
+      return errorPage("You switched company after opening this page.", 409);
+    }
     const next = await followAuth(await callAuth("/oauth2/consent", { accept, oauth_query: oauthQuery }, request));
     if (next instanceof Response) return next;
     return errorPage(next.error, next.status);
@@ -367,6 +375,7 @@ function consentPage(p: {
   oauthQuery: string;
   client: { idHost: string | null; redirectHost: string | null };
   scopes: string[];
+  orgId: string | null;
   company: string | null;
   email: string;
 }): Response {
@@ -386,6 +395,7 @@ ${scopes}
 <p class="muted">If you allow, you'll be sent back to <strong>${esc(p.client.redirectHost ?? "an unknown address")}</strong>. Only allow apps you started connecting yourself.</p>
 <form method="post" action="/consent">
   ${hiddenQuery(p.oauthQuery)}
+  <input type="hidden" name="org_id" value="${esc(p.orgId)}">
   <div class="actions">
     <button type="submit" name="decision" value="allow">Allow</button>
     <button type="submit" name="decision" value="deny">Deny</button>

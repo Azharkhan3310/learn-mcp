@@ -1,6 +1,6 @@
 import type { McpServer } from "@modelcontextprotocol/server";
-import type { Identity } from "../auth/identity";
 import { z } from "zod";
+import type { Identity } from "../auth/identity";
 import { deleteNote, getNote, type Note, NoteId } from "../notes/store";
 import { storageError, toolError } from "./errors";
 
